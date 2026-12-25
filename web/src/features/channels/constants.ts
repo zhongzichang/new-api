@@ -187,6 +187,7 @@ export const CHANNEL_PROVIDER_PRESENTATION: Partial<
   62: { descriptionKey: 'Connect to self-hosted models served by vLLM' },
   63: { descriptionKey: 'Connect to self-hosted models served by SGLang' },
   64: { descriptionKey: 'Connect to OpenCode model inference services' },
+  65: { descriptionKey: 'Connect to MiMo model services' },
 } satisfies Record<
   Exclude<keyof typeof CHANNEL_TYPES, 0 | typeof CHANNEL_TYPE_TASK_PLUGIN>,
   ChannelProviderPresentation

@@ -1567,6 +1567,7 @@
     "Connect to Kling video generation services": "Подключение к сервисам генерации видео Kling",
     "Connect to LingYiWanWu model services": "Подключение к моделям LingYiWanWu",
     "Connect to local or self-hosted Ollama models": "Подключение к локальным моделям Ollama или собственному серверу",
+    "Connect to MiMo model services": "Подключение к моделям MiMo",
     "Connect to MiniMax model services": "Подключение к моделям MiniMax",
     "Connect to Mistral AI model services": "Подключение к моделям Mistral AI",
     "Connect to model services through a Sub2API gateway": "Подключение к моделям через шлюз Sub2API",

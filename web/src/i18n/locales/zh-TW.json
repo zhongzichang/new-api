@@ -1567,6 +1567,7 @@
     "Connect to Kling video generation services": "接入可靈影片生成服務",
     "Connect to LingYiWanWu model services": "接入零一萬物模型服務",
     "Connect to local or self-hosted Ollama models": "接入本機或自行部署的 Ollama 模型服務",
+    "Connect to MiMo model services": "接入 MiMo 模型服務",
     "Connect to MiniMax model services": "接入 MiniMax 模型服務",
     "Connect to Mistral AI model services": "接入 Mistral AI 模型服務",
     "Connect to model services through a Sub2API gateway": "透過 Sub2API 閘道接入模型服務",
