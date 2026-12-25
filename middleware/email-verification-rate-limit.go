@@ -1,10 +1,8 @@
 package middleware
 
 import (
-	"context"
 	"fmt"
 	"net/http"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
 
@@ -20,55 +18,47 @@ const (
 )
 
 func redisEmailVerificationRateLimiter(c *gin.Context) {
-	ctx := context.Background()
-	rdb := common.RDB
-
-	// IP 限流
-	ipKey := "emailVerification:" + EmailVerificationRateLimitMark + ":" + c.ClientIP()
-	count, err := rdb.Incr(ctx, ipKey).Result()
+	allowed, _, ttlSeconds, err := redisFixedWindowTake(
+		c.Request.Context(),
+		redisIPRateLimitKey(EmailVerificationRateLimitMark, c.ClientIP()),
+		EmailVerificationMaxRequests,
+		EmailVerificationDuration,
+	)
 	if err != nil {
 		memoryEmailVerificationRateLimiter(c)
 		return
 	}
-	if count == 1 {
-		_ = rdb.Expire(ctx, ipKey, time.Duration(EmailVerificationDuration)*time.Second).Err()
-	}
-	if count > int64(EmailVerificationMaxRequests) {
-		ttl, _ := rdb.TTL(ctx, ipKey).Result()
+	if !allowed {
 		waitSeconds := int64(EmailVerificationDuration)
-		if ttl > 0 {
-			waitSeconds = int64(ttl.Seconds())
+		if ttlSeconds > 0 {
+			waitSeconds = ttlSeconds
 		}
-		c.JSON(http.StatusTooManyRequests, gin.H{
-			"success": false,
-			"message": fmt.Sprintf("发送过于频繁，请等待 %d 秒后再试", waitSeconds),
-		})
+		common.ApiErrorStatus(c, http.StatusTooManyRequests, common.NewMessage("Please wait {{seconds}} seconds before requesting another verification code.", map[string]any{"seconds": waitSeconds}))
 		c.Abort()
 		return
 	}
 
-	// 邮箱限流
+	// 邮箱限流:同一邮箱每小时最多发送 EmailVerificationPerEmailMaxRequests 次验证码邮件。
 	email := c.Query("email")
 	if email != "" {
-		emailKey := "emailVerification:email:" + email
-		emailCount, err := rdb.Incr(ctx, emailKey).Result()
-		if err == nil {
-			if emailCount == 1 {
-				_ = rdb.Expire(ctx, emailKey, time.Duration(EmailVerificationPerEmailDuration)*time.Second).Err()
+		emailAllowed, _, emailTTLSeconds, emailErr := redisFixedWindowTake(
+			c.Request.Context(),
+			fmt.Sprintf("%s:email:%s:%s", redisRateLimitNamespace, EmailVerificationRateLimitMark, email),
+			EmailVerificationPerEmailMaxRequests,
+			EmailVerificationPerEmailDuration,
+		)
+		if emailErr != nil {
+			memoryEmailVerificationRateLimiter(c)
+			return
+		}
+		if !emailAllowed {
+			waitMinutes := int64(EmailVerificationPerEmailDuration / 60)
+			if emailTTLSeconds > 0 {
+				waitMinutes = emailTTLSeconds / 60
 			}
-			if emailCount > int64(EmailVerificationPerEmailMaxRequests) {
-				ttl, _ := rdb.TTL(ctx, emailKey).Result()
-				waitMinutes := int64(EmailVerificationPerEmailDuration / 60)
-				if ttl > 0 {
-					waitMinutes = int64(ttl.Minutes())
-				}
-				c.JSON(http.StatusTooManyRequests, gin.H{
-					"success": false,
-					"message": fmt.Sprintf("该邮箱发送过于频繁，请等待 %d 分钟后再试", waitMinutes),
-				})
-				c.Abort()
-				return
-			}
+			common.ApiErrorStatus(c, http.StatusTooManyRequests, common.NewMessage("This email address has requested too many verification codes. Please wait {{minutes}} minutes before trying again.", map[string]any{"minutes": waitMinutes}))
+			c.Abort()
+			return
 		}
 	}
 
@@ -76,26 +66,18 @@ func redisEmailVerificationRateLimiter(c *gin.Context) {
 }
 
 func memoryEmailVerificationRateLimiter(c *gin.Context) {
-	// IP 限流
 	ipKey := EmailVerificationRateLimitMark + ":" + c.ClientIP()
 	if !inMemoryRateLimiter.Request(ipKey, EmailVerificationMaxRequests, EmailVerificationDuration) {
-		c.JSON(http.StatusTooManyRequests, gin.H{
-			"success": false,
-			"message": "发送过于频繁，请稍后再试",
-		})
+		common.ApiErrorStatus(c, http.StatusTooManyRequests, common.NewMessage("Please wait before requesting another verification code."))
 		c.Abort()
 		return
 	}
 
-	// 邮箱限流
 	email := c.Query("email")
 	if email != "" {
-		emailKey := "email:" + email
+		emailKey := EmailVerificationRateLimitMark + ":email:" + email
 		if !inMemoryRateLimiter.Request(emailKey, EmailVerificationPerEmailMaxRequests, EmailVerificationPerEmailDuration) {
-			c.JSON(http.StatusTooManyRequests, gin.H{
-				"success": false,
-				"message": "该邮箱发送过于频繁，请稍后再试",
-			})
+			common.ApiErrorStatus(c, http.StatusTooManyRequests, common.NewMessage("This email address has requested too many verification codes. Please try again later."))
 			c.Abort()
 			return
 		}
@@ -105,11 +87,13 @@ func memoryEmailVerificationRateLimiter(c *gin.Context) {
 }
 
 func EmailVerificationRateLimit() gin.HandlerFunc {
+	// Keep the fallback ready before requests arrive so a concurrent Redis
+	// outage cannot race the in-memory limiter's first initialization.
+	inMemoryRateLimiter.Init(common.RateLimitKeyExpirationDuration)
 	return func(c *gin.Context) {
 		if common.RedisEnabled {
 			redisEmailVerificationRateLimiter(c)
 		} else {
-			inMemoryRateLimiter.Init(common.RateLimitKeyExpirationDuration)
 			memoryEmailVerificationRateLimiter(c)
 		}
 	}
